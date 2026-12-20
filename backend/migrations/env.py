@@ -4,6 +4,7 @@ from logging.config import fileConfig
 from alembic import context
 
 from app.db.session import Base, engine
+import app.models  # noqa: F401 - register model tables with Base.metadata
 
 config = context.config
 
@@ -15,7 +16,7 @@ target_metadata = Base.metadata
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=engine.url.render_as_string(hide_password=False),
+        url=engine.url.render_as_string(hide_password=True),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
