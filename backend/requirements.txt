@@ -6,3 +6,6 @@ alembic
 psycopg[binary]
 python-multipart
 email-validator
+celery[redis]
+httpx
+pytest
