@@ -55,19 +55,27 @@ Settings. It reads variables from `backend/.env` when commands are run from the
 | `DATABASE_NAME` | No | `routex_db` | PostgreSQL database name |
 | `DATABASE_USER` | No | `routex_user` | PostgreSQL user |
 | `DATABASE_PASSWORD` | Yes | No default | PostgreSQL password |
+| `DATABASE_POOL_SIZE` | No | `5` | Persistent SQLAlchemy connection pool size |
+| `DATABASE_MAX_OVERFLOW` | No | `10` | Temporary connections allowed above the pool size |
+| `DATABASE_POOL_TIMEOUT_SECONDS` | No | `30` | Seconds to wait for a pooled connection |
+| `DATABASE_POOL_RECYCLE_SECONDS` | No | `1800` | Connection age in seconds before recycling; `-1` disables age-based recycling |
 | `CELERY_BROKER_URL` | Yes for Celery | No default | Celery Redis broker URL |
 | `CELERY_RESULT_BACKEND` | Yes for Celery | No default | Celery Redis result backend URL |
 
-The Pydantic settings model ignores unknown environment variables. The Celery
-configuration reads `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` directly
-from `os.environ` and raises an error when either variable is missing.
+The Pydantic settings model is the shared configuration source for the API,
+database session, and Celery application. Unknown environment variables are
+ignored. Celery URL values are optional while importing the API, but both are
+required when the Celery application starts.
 
-Pydantic Settings loads backend settings from `.env` relative to the process
-working directory. Running a backend command from the `backend` directory
-makes that file `backend/.env`. This Pydantic loading does not populate
-`os.environ` for Celery: a locally run Celery process must receive both Celery
-variables in its process environment. Docker Compose supplies the relevant
-variables to its API and worker containers.
+The database pool uses SQLAlchemy's connection health check and the pool values
+above. Pool size and timeout must be positive, overflow cannot be negative, and
+recycle accepts `-1` or a positive number.
+
+Pydantic Settings loads all backend settings from `.env` relative to the process
+working directory. Running a backend command from the `backend` directory makes
+that file `backend/.env`. Docker Compose supplies the same settings through the
+API and worker environments. The application does not log passwords, tokens,
+or complete credential-bearing URLs.
 
 ### PostgreSQL Connection Settings
 
@@ -126,7 +134,7 @@ authentication settings configured.
 
 ### Celery Broker and Result Backend
 
-Both Celery variables must be present in the process environment when
+Both Celery variables must be present in the environment or `backend/.env` when
 initializing the Celery application:
 
 ```text
@@ -134,24 +142,24 @@ CELERY_BROKER_URL=<BROKER-URL>
 CELERY_RESULT_BACKEND=<RESULT-BACKEND-URL>
 ```
 
-Pydantic's `.env` loading does not set these `os.environ` values. To run a
-local Celery worker against the Compose Redis service, set the URLs in
-PowerShell and start the worker from the backend directory. These example URLs
-contain no credentials; replace port `56379` if `ROUTEX_REDIS_PORT` is
-overridden:
+To run a local Celery worker against the Compose Redis service, start it from
+the `backend` directory after creating `backend/.env`. The shared settings
+module loads the variables from that file. These example URLs contain no
+credentials; replace port `56379` if `ROUTEX_REDIS_PORT` is overridden:
 
 ```powershell
-$env:CELERY_BROKER_URL = 'redis://localhost:56379/0'
-$env:CELERY_RESULT_BACKEND = 'redis://localhost:56379/1'
 Set-Location backend
 .\.venv\Scripts\python.exe -m celery -A app.core.celery_app:celery_app worker --loglevel=info
 ```
 
-Inside Compose, `compose.yaml` overrides both values for the API and worker:
+Inside Compose, `compose.yaml` overrides both Celery values and the container
+database host/port for the API and worker:
 
 ```text
 CELERY_BROKER_URL=redis://redis:6379/0
 CELERY_RESULT_BACKEND=redis://redis:6379/1
+DATABASE_HOST=db
+DATABASE_PORT=5432
 ```
 
 In this container network context, `redis` is the Compose service name rather
@@ -299,9 +307,9 @@ Set-Location backend
 ```
 
 Pydantic Settings loads backend settings from `.env` relative to this working
-directory, so it resolves to `backend\.env`. This does not load Celery URLs
-into `os.environ`; see “Celery Broker and Result Backend” for local Celery
-configuration.
+directory, so it resolves to `backend\.env`. The API and Celery application use
+the same settings implementation; Celery startup reports a clear error if its
+two required URLs are absent.
 
 ## Verifying Configuration Safely
 
@@ -395,6 +403,6 @@ The example backend file does not define credentials or TLS settings for Redis.
 The current Compose Redis service runs without authentication, and no
 application setting supports a separate Redis username or password variable.
 
-The backend settings class defines database and application variables, while
-Celery variables are read directly in `backend/app/core/celery_app.py`. There
-is no central settings model for the Celery URLs.
+The backend settings class is the central source for database, application, and
+Celery variables. The Compose worker receives the database settings as well as
+the Celery URLs so future database-backed tasks can use the same configuration.

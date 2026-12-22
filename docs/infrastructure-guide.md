@@ -15,6 +15,9 @@ Docker Compose runs four services on its default project network:
 - `redis`: Redis 7.
 - `worker`: the Celery worker, built from the same backend image as `api`.
 
+The optional `testing` profile adds `postgres-test`, a dedicated database
+service used only by PostgreSQL integration tests.
+
 The Compose file defines named volumes for PostgreSQL and Redis. The frontend
 is not a Compose service; developers run its Vite development server
 separately. This configuration is for local development and does not provide
@@ -38,6 +41,7 @@ credentials in this guide.
 |---|---|---|---:|---:|
 | `api` | Built from `./backend` | FastAPI | `8000` | `8001` |
 | `db` | `postgres:18-alpine` | PostgreSQL | `5432` | `55432` |
+| `postgres-test` | `postgres:18-alpine` | Test-only PostgreSQL (testing profile) | `5432` | `55433` |
 | `redis` | `redis:7-alpine` | Celery broker/result store | `6379` | `56379` |
 | `worker` | Built from `./backend` | Celery worker | None published | None |
 
@@ -60,9 +64,9 @@ reload, so restart the worker after changing task code.
 `backend/.dockerignore` excludes environment files, virtual environments,
 Python caches, Git data, and test/tool caches from the build context. The
 Dockerfile copies only `requirements.txt` and `app/`; it does not bake `.env`
-files into the image. Compose passes `backend/.env` to the API at runtime.
-The worker receives its Celery variables from its Compose `environment`
-section.
+files into the image. Compose passes `backend/.env` to both the API and worker
+at runtime, while overriding container database and Celery host values through
+the service environment.
 
 ## 5. Container Networking and Service Discovery
 
@@ -76,9 +80,9 @@ Compose supplies the API with Celery URL variables, but its current HTTP routes
 do not directly use Redis. The sample task uses Redis when invoked from the API
 container.
 
-The worker's current Compose environment supplies Celery URLs, but does not
-configure a PostgreSQL host or credentials for the worker. Do not assume it
-currently connects to PostgreSQL.
+The worker's Compose environment supplies Celery URLs and database settings so
+future database-backed tasks can connect to PostgreSQL. Current tasks do not
+use the database.
 
 `localhost` inside a container refers to that same container, not another
 Compose service. Processes running directly on Windows instead use the
@@ -106,6 +110,35 @@ The database healthcheck runs `pg_isready` with the configured PostgreSQL user
 and database every 5 seconds, with a 5-second timeout, 10 retries, and a
 10-second start period.
 
+### Isolated PostgreSQL Test Service
+
+The separate `postgres-test` service also uses PostgreSQL 18 but has its own
+`routex_test` database, test-only role and password, `postgres_test_data`
+volume, and loopback-only host port `55433`. It is not a dependency of the API
+or worker and does not share `postgres_data` with the development `db` service.
+
+From the repository root, start only the test service after setting its
+test-only credentials in the current PowerShell session:
+
+```powershell
+$env:ROUTEX_TEST_DATABASE_USER = 'routex_test_user'
+$env:ROUTEX_TEST_DATABASE_PASSWORD = 'replace-with-a-local-test-only-password'
+docker compose --profile testing --env-file backend\.env up -d postgres-test
+docker compose --profile testing --env-file backend\.env ps postgres-test
+```
+
+Set `TEST_DATABASE_URL` to the dedicated endpoint before running integration
+tests. Stop the service without removing its volume:
+
+```powershell
+docker compose --profile testing --env-file backend\.env stop postgres-test
+```
+
+Do not use `docker compose down -v` for test cleanup. Integration tests use
+temporary PostgreSQL tables and transaction rollback; they do not drop or reset
+the test database. The existing development service and `postgres_data` volume
+remain separate.
+
 ## 7. Redis Configuration and Persistent Storage
 
 The `redis` service uses `redis:7-alpine` and starts Redis with
@@ -129,8 +162,8 @@ The API and worker receive these URLs from Compose:
 Database 0 is used for the broker and database 1 for task results. The
 `worker` service starts Celery with
 `app.core.celery_app:celery_app`, log level `info`, and a generated worker
-hostname. `backend/app/core/celery_app.py` reads both URL variables directly
-from the process environment and raises an error if either is missing. The
+hostname. `backend/app/core/celery_app.py` reads both URL variables from the
+shared Pydantic Settings instance and raises an error if either is missing. The
 worker is configured for JSON task/result serialization and UTC.
 
 The only current task is `add` in `backend/app/tasks.py`; it returns the sum
@@ -142,8 +175,8 @@ docker compose --env-file backend\.env exec -T api python -c "from app.tasks imp
 
 With the worker and Redis available, the expected result is `42`. This verifies
 the sample task path, not a business workflow. For a local Celery process
-outside Compose, see the environment guide; Pydantic `.env` loading does not
-populate Celery's direct `os.environ` reads.
+outside Compose, see the environment guide; the shared settings load values
+from `backend/.env` when the process starts from the backend directory.
 
 ## 9. Health Checks and Service Dependencies
 
@@ -233,8 +266,8 @@ Common problems:
   API's health endpoint depends on PostgreSQL; the worker healthcheck depends
   on Redis and worker responsiveness.
 - **Celery reports missing URLs:** Compose sets the worker's broker and result
-  backend variables. A locally run Celery process must receive both variables
-  in its own process environment.
+  backend variables. A locally run Celery process must have both variables in
+  `backend/.env` or its process environment.
 - **A port is occupied:** Change the relevant `ROUTEX_*_PORT` value in the
   Compose interpolation environment, then connect to the new host port.
 

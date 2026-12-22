@@ -96,11 +96,11 @@ Python executable directly instead of changing the machine execution policy:
   `6379`.
 
 The Compose API and worker receive their container-network settings from
-`compose.yaml`. A local Celery worker instead needs
-`CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` in its process environment;
-Pydantic's `.env` loading does not set those `os.environ` values. See
-[Environment Configuration](./environment-configuration.md) for safe
-PowerShell examples and additional details.
+`compose.yaml`. A local Celery worker loads `CELERY_BROKER_URL` and
+`CELERY_RESULT_BACKEND` through the shared settings module from `backend/.env`
+when started in the backend directory. See [Environment
+Configuration](./environment-configuration.md) for the complete behavior and
+safe configuration guidance.
 
 To run the API directly on Windows while using the Compose PostgreSQL service,
 set `DATABASE_HOST=localhost` and `DATABASE_PORT=55432` in `backend\.env` (or
@@ -170,7 +170,7 @@ docker compose --env-file backend\.env up --build -d
 
 Compose starts `db` (PostgreSQL), `redis`, `api` (FastAPI), and `worker`
 (Celery). The API waits for PostgreSQL and Redis healthchecks; the worker waits
-for Redis.
+for PostgreSQL and Redis because future tasks may use the database.
 
 Default host ports are:
 
@@ -281,7 +281,7 @@ Invoke-WebRequest -Uri "http://127.0.0.1:5173/"
   for a locally run API), and restart Vite after changing the value.
 - **The Celery worker does not respond:** Check `worker` and `redis` status and
   logs. Compose uses `redis:6379` for the worker. A locally run worker must
-  receive both Celery URLs in its process environment.
+  have both Celery URLs in `backend/.env` or its process environment.
 - **A database schema or migration is expected:** The repository currently
   contains no business models/tables or Alembic migration revisions. The
   health endpoint checks connectivity only; it does not create tables.

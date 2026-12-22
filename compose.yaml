@@ -16,6 +16,24 @@ services:
       retries: 10
       start_period: 10s
 
+  postgres-test:
+    image: postgres:18-alpine
+    profiles: ["testing"]
+    environment:
+      POSTGRES_DB: routex_test
+      POSTGRES_USER: ${ROUTEX_TEST_DATABASE_USER:-routex_test_user}
+      POSTGRES_PASSWORD: ${ROUTEX_TEST_DATABASE_PASSWORD:-routex-local-test-only}
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - postgres_test_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -64,6 +82,8 @@ services:
   worker:
     build:
       context: ./backend
+    env_file:
+      - ./backend/.env
     command:
       [
         "celery",
@@ -74,11 +94,15 @@ services:
         "--hostname=routex-worker@%h",
       ]
     environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: 5432
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
     volumes:
       - ./backend/app:/app/app
     depends_on:
+      db:
+        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -94,4 +118,5 @@ services:
 
 volumes:
   postgres_data:
+  postgres_test_data:
   redis_data:

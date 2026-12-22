@@ -1,6 +1,8 @@
 import httpx
 import pytest
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.mark.anyio
 async def test_root_endpoint(client: httpx.AsyncClient) -> None:

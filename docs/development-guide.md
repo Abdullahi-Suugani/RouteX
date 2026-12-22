@@ -137,11 +137,34 @@ finance, authentication, or other business API routes.
 
 ## 7. Database Access with SQLAlchemy
 
-`backend/app/db/session.py` builds a `postgresql+psycopg` URL from the
-Pydantic settings, creates the SQLAlchemy engine and `SessionLocal`, and
-defines the declarative `Base`. FastAPI handlers that need database access
-should use the existing `get_db` dependency, which yields a session and closes
-it after the request.
+`backend/app/db/base.py` defines the single SQLAlchemy 2.x `DeclarativeBase`,
+the shared metadata naming convention, and reusable UUID and timestamp mixins.
+Future model modules should be imported by `backend/app/models/__init__.py` so
+their tables are registered on this same metadata before Alembic inspects it.
+Business models are not present yet.
+
+The `UUIDPrimaryKeyMixin` uses SQLAlchemy's application-side `uuid4` default.
+The `TimestampMixin` supplies non-null `created_at` and `updated_at` columns
+with timezone-aware types and UTC application defaults. `updated_at` receives
+the same UTC default on updates. Use these conventions for mutable records;
+records with different approved lifecycle needs should define timestamps
+explicitly rather than adding unrelated fields.
+
+`backend/app/db/session.py` builds a `postgresql+psycopg` URL from centralized
+Pydantic settings and creates the SQLAlchemy engine and `SessionLocal`. The
+engine checks pooled connections before use and reads its pool size, overflow,
+timeout, and recycle values from `DATABASE_POOL_SIZE`,
+`DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_TIMEOUT_SECONDS`, and
+`DATABASE_POOL_RECYCLE_SECONDS`. Their development defaults are 5, 10, 30
+seconds, and 1800 seconds.
+
+FastAPI handlers that need database access should use `get_db`, which creates
+one session per dependency use and always closes it. If request work raises an
+exception, the dependency rolls the session back and re-raises the exception.
+It does not commit on success. Future service methods own transaction
+boundaries: commit a complete successful business operation explicitly, and
+roll back on failure. Related writes such as the approved shipment and invoice
+creation must use one service-owned transaction.
 
 The current `/health` route uses this dependency for a connectivity query.
 There are no business SQLAlchemy model or table definitions in the repository.
@@ -163,8 +186,9 @@ schema revisions in the repository to apply.
 
 For future schema work:
 
-1. Add SQLAlchemy models and ensure they are imported by `app.models` so
-   Alembic can see them in `Base.metadata`.
+1. Add SQLAlchemy models using the shared base and conventions in
+   `app.db.base`, then import each model module from `app.models` so Alembic
+   can see its tables in the shared `Base.metadata`.
 2. From `backend`, with the virtual environment and intended development
    database configuration available, generate a candidate revision:
 
@@ -186,14 +210,16 @@ migration history. `upgrade` changes the target database schema.
 
 ## 9. Background Tasks with Celery and Redis
 
-`backend/app/core/celery_app.py` creates the Celery application. It reads
-`CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` directly from the process
-environment and raises an error if either is missing. Pydantic `.env` loading
-does not populate `os.environ` for Celery.
+`backend/app/core/celery_app.py` creates the Celery application from the shared
+Pydantic Settings instance in `backend/app/core/config.py`. Both
+`CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND` are required when Celery starts.
+The API can still import without Celery URLs because those settings are only
+required by the worker application.
 
 Compose starts the `worker` service and gives it Redis URLs using the internal
-hostname `redis` and port `6379`. A local Celery process must receive URLs
-using the host mapping instead. Refer to
+hostname `redis` and port `6379`, together with the database settings required
+by future database-backed tasks. A local Celery process loads the same values
+from `backend/.env` when started in the backend directory. Refer to
 [Environment Configuration](./environment-configuration.md) for safe local
 PowerShell examples.
 
@@ -268,10 +294,9 @@ npm run build
   the host/port match where the backend runs. Compose containers use `db:5432`;
   a Windows process connecting to Compose PostgreSQL uses
   `localhost:55432` by default.
-- **Celery fails during startup:** Ensure both Celery URLs exist in the
-  worker's process environment. A local Celery process does not automatically
-  get them from Pydantic's `.env` loading. In Compose, check the `worker` and
-  `redis` services.
+- **Celery fails during startup:** Ensure both Celery URLs exist in
+  `backend/.env` or the worker environment. The shared settings module validates
+  them when Celery starts. In Compose, check the `worker` and `redis` services.
 - **Frontend reports a network/configuration error:** Check
   `VITE_API_BASE_URL`, ensure it points to the host API port (`8000` locally,
   `8001` for the Compose API), and restart Vite after editing

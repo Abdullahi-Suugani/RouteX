@@ -1,15 +1,10 @@
-import os
-
 from celery import Celery
 
 
-broker_url = os.environ.get("CELERY_BROKER_URL")
-result_backend = os.environ.get("CELERY_RESULT_BACKEND")
+from app.core.config import settings
 
-if not broker_url or not result_backend:
-    raise RuntimeError(
-        "CELERY_BROKER_URL and CELERY_RESULT_BACKEND must be configured."
-    )
+
+broker_url, result_backend = settings.require_celery_urls()
 
 celery_app = Celery(
     "routex",

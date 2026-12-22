@@ -5,11 +5,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.db.session import get_db
 
 
 app = FastAPI(
-    title="RouteX API",
+    title=settings.app_name,
     description="Logistics and Fleet Management System API",
     version="1.0.0",
 )
